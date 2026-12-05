@@ -31,7 +31,7 @@ export const SOCIAL_LINKS: SocialLink[] = [
 export function SiteFooter() {
   return (
     <footer className="sticky bottom-0 z-30 border-t border-border/60 bg-background/85 backdrop-blur-md py-3 text-xs text-muted-foreground mt-auto">
-      <div className="mx-auto flex max-w-5xl flex-col sm:flex-row items-center justify-between gap-3 px-4 sm:px-6 md:px-8">
+      <div className="mx-auto flex max-w-[1360px] flex-col sm:flex-row items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
         <p className="text-center sm:text-left">
           for <span className="font-semibold text-foreground">Vien, RN</span>. from{" "}
           <span className="font-semibold text-foreground">Tuwon</span>
