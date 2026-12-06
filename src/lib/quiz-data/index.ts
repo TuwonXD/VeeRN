@@ -40,7 +40,7 @@ export const EXAM_TRACKS: Record<ExamTrack, ExamTrackInfo> = {
     highlight: "NCLEX-RN",
     tagline: "Clinical Judgment & Client Needs Mastery",
     description:
-      "Dedicated NCLEX-RN client needs categories and test banks tailored for international licensure prep.",
+      "Dedicated NCLEX-RN nursing subjects and topic test banks tailored for licensure prep.",
   },
 };
 

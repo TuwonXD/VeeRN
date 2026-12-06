@@ -2,7 +2,7 @@ import type { TestBank } from "./types";
 
 export const basicCarePracticeTest3: TestBank = {
   id: "test-practice-3",
-  title: "Test Practice 3",
+  title: "Basic Care and Comfort — Test Practice 3",
   description:
     "65 NCLEX-RN Basic Care and Comfort questions covering single-choice, select-all-that-apply, and ordered-response items with per-option rationales.",
   questions: [

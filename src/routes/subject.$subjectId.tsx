@@ -105,7 +105,7 @@ function SubjectPage() {
                         <ListChecks className="h-5 w-5" />
                       </span>
                       <div className="min-w-0 flex-1">
-                        <h3 className="truncate font-display text-base font-bold text-foreground group-hover:text-primary transition-colors">
+                        <h3 className="line-clamp-2 break-words font-display text-base font-bold text-foreground group-hover:text-primary transition-colors">
                           {b.title}
                         </h3>
                         <p className="mt-1 text-xs sm:text-sm leading-relaxed text-muted-foreground line-clamp-2">
@@ -120,7 +120,13 @@ function SubjectPage() {
                         {b.questions.length} questions
                       </span>
                       <span className="inline-flex items-center gap-1 font-semibold text-primary group-hover:translate-x-0.5 transition-transform">
-                        Start <ArrowRight className="h-3.5 w-3.5" />
+                        {b.questions.length > 0 ? (
+                          <>
+                            Start <ArrowRight className="h-3.5 w-3.5" />
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground font-medium">Coming soon</span>
+                        )}
                       </span>
                     </div>
                   </Link>

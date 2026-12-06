@@ -137,7 +137,7 @@ function LandingPage() {
                 </h3>
                 <p className="mt-2 text-xs sm:text-sm text-muted-foreground leading-relaxed">
                   Separate subject areas and test banks for PNLE ({pnleSubjects.length} subjects)
-                  and NCLEX-RN ({nclexSubjects.length} categories), with {totalQuestions}+ total
+                  and NCLEX-RN ({nclexSubjects.length} subjects), with {totalQuestions}+ total
                   questions.
                 </p>
               </div>
