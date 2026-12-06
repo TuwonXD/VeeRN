@@ -1,4 +1,5 @@
 import type { Subject } from "./types";
+import { basicCarePracticeTest3 } from "./nclex-basic-care-3";
 
 /**
  * NCLEX-RN subject categories and test banks.
@@ -48,7 +49,7 @@ export const nclexSubjects: Subject[] = [
     short: "BCC",
     description:
       "Mobility, nutrition, elimination, rest, comfort measures, and non-pharmacological pain relief.",
-    banks: [],
+    banks: [basicCarePracticeTest3],
   },
   {
     id: "nclex-pharma",

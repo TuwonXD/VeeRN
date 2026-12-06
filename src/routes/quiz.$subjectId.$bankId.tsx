@@ -1,27 +1,32 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Check,
-  X,
-  RotateCcw,
-  Sparkles,
-  Play,
-  LayoutGrid,
   CheckCircle2,
-  XCircle,
   ChevronDown,
   ChevronUp,
   Clock,
   Flag,
+  GripVertical,
+  LayoutGrid,
+  Play,
+  RotateCcw,
+  Sparkles,
+  X,
+  XCircle,
 } from "lucide-react";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
-import { findBank, findSubject, type Question } from "@/lib/quiz-data";
+import { findBank, findSubject, type Question, type QuestionType } from "@/lib/quiz-data";
 import { CorrectAnswerVideoModal } from "@/components/correct-answer-video-modal";
 import { useSettings } from "@/lib/theme";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
+
+type AnswerValue = number | number[];
 
 /** Fisher-Yates shuffle — returns a new array, doesn't mutate the input. */
 function shuffle<T>(arr: T[]): T[] {
@@ -40,6 +45,70 @@ function formatTime(totalSeconds: number): string {
   const mm = String(minutes).padStart(2, "0");
   const ss = String(seconds).padStart(2, "0");
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function getQuestionType(q: Question): QuestionType {
+  if (q.type) return q.type;
+  return Array.isArray(q.answer) ? "multiple" : "single";
+}
+
+function isAnswerCorrect(q: Question, userAns: AnswerValue | undefined): boolean {
+  if (userAns === undefined) return false;
+  const type = getQuestionType(q);
+  if (type === "single") {
+    return typeof userAns === "number" && typeof q.answer === "number" && userAns === q.answer;
+  }
+  if (!Array.isArray(userAns) || !Array.isArray(q.answer)) return false;
+  if (userAns.length !== q.answer.length) return false;
+  if (type === "order") {
+    return q.answer.every((val, idx) => userAns[idx] === val);
+  }
+  return q.answer.every((val) => userAns.includes(val));
+}
+
+function formatCorrectKey(q: Question): string {
+  const type = getQuestionType(q);
+  if (type === "single" && typeof q.answer === "number") {
+    return String.fromCharCode(65 + q.answer);
+  }
+  if (Array.isArray(q.answer)) {
+    if (type === "order") {
+      return q.answer.map((idx) => idx + 1).join(" → ");
+    }
+    return q.answer
+      .slice()
+      .sort((a, b) => a - b)
+      .map((idx) => String.fromCharCode(65 + idx))
+      .join(", ");
+  }
+  return "";
+}
+
+function formatAnswerSummary(q: Question, ans: AnswerValue | undefined): string {
+  if (ans === undefined) return "Skipped";
+  const type = getQuestionType(q);
+  if (type === "single" && typeof ans === "number") {
+    return `${String.fromCharCode(65 + ans)}. ${q.choices[ans] ?? ""}`;
+  }
+  if (Array.isArray(ans)) {
+    if (type === "order") {
+      return ans.map((idx) => `${idx + 1}`).join(" → ");
+    }
+    return ans
+      .slice()
+      .sort((a, b) => a - b)
+      .map((idx) => `${String.fromCharCode(65 + idx)}. ${q.choices[idx] ?? ""}`)
+      .join(" | ");
+  }
+  return "Skipped";
+}
+
+function moveArrayItem(arr: number[], from: number, to: number): number[] {
+  if (to < 0 || to >= arr.length || from === to) return arr;
+  const next = arr.slice();
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
 }
 
 export const Route = createFileRoute("/quiz/$subjectId/$bankId")({
@@ -73,7 +142,10 @@ function QuizPage() {
   const [sessionQuestions, setSessionQuestions] = useState<Question[]>([]);
 
   const [index, setIndex] = useState(0);
-  const [userAnswers, setUserAnswers] = useState<Record<number, number>>({});
+  const [userAnswers, setUserAnswers] = useState<Record<number, AnswerValue>>({});
+  const [draftMultiples, setDraftMultiples] = useState<Record<number, number[]>>({});
+  const [draftOrders, setDraftOrders] = useState<Record<number, number[]>>({});
+  const [draggedPos, setDraggedPos] = useState<number | null>(null);
   const [revealedQuestions, setRevealedQuestions] = useState<Record<number, boolean>>({});
   const [flaggedQuestions, setFlaggedQuestions] = useState<Record<number, boolean>>({});
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -93,17 +165,27 @@ function QuizPage() {
 
   const q = sessionQuestions[index];
   const total = sessionQuestions.length;
+  const qType = q ? getQuestionType(q) : "single";
 
-  const selected = userAnswers[index] ?? null;
+  const committedAnswer = userAnswers[index];
   const revealed = revealedQuestions[index] ?? false;
   const isFlagged = !!flaggedQuestions[index];
+  const currentIsCorrect = q ? isAnswerCorrect(q, committedAnswer) : false;
+
+  const currentMultipleDraft = draftMultiples[index] ?? [];
+  const currentOrderDraft = useMemo(() => {
+    if (!q) return [];
+    if (Array.isArray(committedAnswer) && qType === "order") return committedAnswer;
+    return draftOrders[index] ?? q.choices.map((_, i) => i);
+  }, [q, qType, committedAnswer, draftOrders, index]);
 
   const answeredCount = Object.keys(userAnswers).length;
   const flaggedCount = Object.values(flaggedQuestions).filter(Boolean).length;
   const correctCount = useMemo(() => {
-    return Object.entries(userAnswers).filter(
-      ([idx, ans]) => sessionQuestions[Number(idx)]?.answer === ans,
-    ).length;
+    return Object.entries(userAnswers).filter(([idx, ans]) => {
+      const item = sessionQuestions[Number(idx)];
+      return item ? isAnswerCorrect(item, ans) : false;
+    }).length;
   }, [userAnswers, sessionQuestions]);
 
   const progress = useMemo(
@@ -118,6 +200,9 @@ function QuizPage() {
     setSessionQuestions(shuffled);
     setIndex(0);
     setUserAnswers({});
+    setDraftMultiples({});
+    setDraftOrders({});
+    setDraggedPos(null);
     setRevealedQuestions({});
     setFlaggedQuestions({});
     setElapsedSeconds(0);
@@ -127,12 +212,52 @@ function QuizPage() {
     setStarted(true);
   }
 
-  function choose(i: number) {
-    if (revealed) return;
+  function submitSingle(i: number) {
+    if (revealed || !q) return;
     setUserAnswers((prev) => ({ ...prev, [index]: i }));
     setRevealedQuestions((prev) => ({ ...prev, [index]: true }));
 
-    if (i === q.answer && correctAnswerVideo) {
+    if (isAnswerCorrect(q, i) && correctAnswerVideo) {
+      setShowCorrectVideo(true);
+    }
+  }
+
+  function toggleMultipleOption(i: number) {
+    if (revealed) return;
+    setDraftMultiples((prev) => {
+      const cur = prev[index] ?? [];
+      const next = cur.includes(i) ? cur.filter((x) => x !== i) : [...cur, i];
+      return { ...prev, [index]: next };
+    });
+  }
+
+  function submitMultiple() {
+    if (revealed || !q) return;
+    const picked = (draftMultiples[index] ?? []).slice().sort((a, b) => a - b);
+    if (picked.length === 0) return;
+    setUserAnswers((prev) => ({ ...prev, [index]: picked }));
+    setRevealedQuestions((prev) => ({ ...prev, [index]: true }));
+
+    if (isAnswerCorrect(q, picked) && correctAnswerVideo) {
+      setShowCorrectVideo(true);
+    }
+  }
+
+  function moveOrderStep(fromPos: number, toPos: number) {
+    if (revealed || !q) return;
+    setDraftOrders((prev) => {
+      const base = prev[index] ?? q.choices.map((_, i) => i);
+      return { ...prev, [index]: moveArrayItem(base, fromPos, toPos) };
+    });
+  }
+
+  function submitOrder() {
+    if (revealed || !q) return;
+    const order = currentOrderDraft.slice();
+    setUserAnswers((prev) => ({ ...prev, [index]: order }));
+    setRevealedQuestions((prev) => ({ ...prev, [index]: true }));
+
+    if (isAnswerCorrect(q, order) && correctAnswerVideo) {
       setShowCorrectVideo(true);
     }
   }
@@ -147,18 +272,21 @@ function QuizPage() {
       return;
     }
     setIndex((i) => i + 1);
+    setDraggedPos(null);
     setShowCorrectVideo(false);
   }
 
   function prev() {
     if (index > 0) {
       setIndex((i) => i - 1);
+      setDraggedPos(null);
       setShowCorrectVideo(false);
     }
   }
 
   function goToQuestion(i: number) {
     setIndex(i);
+    setDraggedPos(null);
     setShowCorrectVideo(false);
   }
 
@@ -170,6 +298,13 @@ function QuizPage() {
     setStarted(false);
     setDone(false);
   }
+
+  const typeLabel =
+    qType === "multiple"
+      ? "Select All That Apply"
+      : qType === "order"
+        ? "Ordered Response"
+        : "Single Choice";
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col justify-between">
@@ -291,6 +426,9 @@ function QuizPage() {
                     <span className="rounded-full bg-primary/15 px-3 py-1 text-xs lg:text-sm font-semibold text-primary">
                       Question {index + 1} of {total}
                     </span>
+                    <span className="rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                      {typeLabel}
+                    </span>
                     <span className="text-xs lg:text-sm text-muted-foreground truncate max-w-[200px] sm:max-w-sm">
                       {bank.title}
                     </span>
@@ -337,98 +475,315 @@ function QuizPage() {
                 </div>
 
                 {/* Question Text (constrained to 60–75ch for readability) */}
-                <h2 className="font-display text-xl sm:text-2xl lg:text-[26px] font-semibold leading-relaxed tracking-tight text-foreground max-w-[65ch]">
+                <h2 className="font-display text-xl sm:text-2xl lg:text-[26px] font-semibold leading-relaxed tracking-tight text-foreground max-w-[65ch] whitespace-pre-line">
                   {q.question}
                 </h2>
 
-                {/* Answer Options: Full-width rows */}
+                {/* Answer Options Area */}
                 <div className="mt-6 lg:mt-8">
-                  <div className="mb-3 flex items-center justify-between">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs lg:text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-                      Select Your Answer
+                      {qType === "order"
+                        ? "Arrange Steps in Order"
+                        : qType === "multiple"
+                          ? "Select All That Apply"
+                          : "Select Your Answer"}
                     </span>
-                    <span className="text-xs lg:text-sm text-muted-foreground">4 Choices</span>
+                    <span className="text-xs lg:text-sm text-muted-foreground">
+                      {qType === "order"
+                        ? `${q.choices.length} Steps · Use arrows or drag to reorder`
+                        : qType === "multiple"
+                          ? `${currentMultipleDraft.length} of ${q.choices.length} selected`
+                          : `${q.choices.length} Choices`}
+                    </span>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-3 lg:gap-4">
-                    {q.choices.map((c: string, i: number) => {
-                      const isSelected = selected === i;
-                      const isAnswer = q.answer === i;
-                      let state = "idle";
-                      if (revealed) {
-                        if (isAnswer) state = "correct";
-                        else if (isSelected) state = "wrong";
-                        else state = "muted";
-                      }
+                  {/* SINGLE & MULTIPLE CHOICE */}
+                  {qType !== "order" ? (
+                    <div className="grid grid-cols-1 gap-3 lg:gap-4">
+                      {q.choices.map((c: string, i: number) => {
+                        const isCorrectOption =
+                          qType === "single"
+                            ? q.answer === i
+                            : Array.isArray(q.answer) && q.answer.includes(i);
+                        const isSelected =
+                          qType === "single"
+                            ? committedAnswer === i
+                            : revealed
+                              ? Array.isArray(committedAnswer) && committedAnswer.includes(i)
+                              : currentMultipleDraft.includes(i);
 
-                      return (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => choose(i)}
-                          disabled={revealed}
-                          className={[
-                            "group relative flex w-full items-start gap-4 rounded-2xl border p-4 lg:p-5 text-left transition-colors cursor-pointer",
-                            state === "idle" &&
-                              "border-border bg-background/60 hover:border-primary/50 hover:bg-accent/40",
-                            state === "correct" &&
-                              "border-success/60 bg-success/10 text-foreground ring-2 ring-success/20",
-                            state === "wrong" &&
-                              "border-destructive/60 bg-destructive/10 text-foreground ring-2 ring-destructive/20",
-                            state === "muted" &&
-                              "border-border bg-card/60 text-muted-foreground opacity-60",
-                          ]
-                            .filter(Boolean)
-                            .join(" ")}
-                        >
-                          {/* Choice Letter Cell */}
-                          <span
+                        let state: "idle" | "selected" | "correct" | "missed" | "wrong" | "muted" =
+                          "idle";
+                        if (revealed) {
+                          if (isCorrectOption && isSelected) state = "correct";
+                          else if (isCorrectOption && !isSelected)
+                            state = qType === "single" ? "correct" : "missed";
+                          else if (!isCorrectOption && isSelected) state = "wrong";
+                          else state = "muted";
+                        } else if (isSelected) {
+                          state = "selected";
+                        }
+
+                        const optionRationale = q.choiceRationales?.[i];
+
+                        return (
+                          <button
+                            key={i}
+                            type="button"
+                            onClick={() =>
+                              qType === "single" ? submitSingle(i) : toggleMultipleOption(i)
+                            }
+                            disabled={revealed}
                             className={[
-                              "grid h-8 w-8 lg:h-9 lg:w-9 shrink-0 place-items-center rounded-xl border text-xs lg:text-sm font-bold transition-colors",
-                              state === "correct" &&
-                                "border-success bg-success text-success-foreground",
-                              state === "wrong" &&
-                                "border-destructive bg-destructive text-destructive-foreground",
+                              "group relative flex w-full items-start gap-4 rounded-2xl border p-4 lg:p-5 text-left transition-colors cursor-pointer disabled:cursor-default",
                               state === "idle" &&
-                                "border-border bg-card text-foreground group-hover:border-primary/50 group-hover:bg-primary group-hover:text-primary-foreground",
-                              state === "muted" && "border-border bg-muted text-muted-foreground",
+                                "border-border bg-background/60 hover:border-primary/50 hover:bg-accent/40",
+                              state === "selected" &&
+                                "border-primary bg-primary/10 text-foreground ring-2 ring-primary/20",
+                              state === "correct" &&
+                                "border-success/60 bg-success/10 text-foreground ring-2 ring-success/20",
+                              state === "missed" &&
+                                "border-success/60 border-dashed bg-success/5 text-foreground",
+                              state === "wrong" &&
+                                "border-destructive/60 bg-destructive/10 text-foreground ring-2 ring-destructive/20",
+                              state === "muted" &&
+                                "border-border bg-card/60 text-muted-foreground opacity-85",
                             ]
                               .filter(Boolean)
                               .join(" ")}
                           >
-                            {state === "correct" ? (
-                              <Check className="h-4 w-4 stroke-[3]" />
-                            ) : state === "wrong" ? (
-                              <X className="h-4 w-4 stroke-[3]" />
-                            ) : (
-                              String.fromCharCode(65 + i)
+                            {/* Choice Letter / Checkbox Cell */}
+                            <span
+                              className={[
+                                "grid h-8 w-8 lg:h-9 lg:w-9 shrink-0 place-items-center rounded-xl border text-xs lg:text-sm font-bold transition-colors",
+                                state === "correct" &&
+                                  "border-success bg-success text-success-foreground",
+                                state === "missed" && "border-success bg-success/20 text-success",
+                                state === "wrong" &&
+                                  "border-destructive bg-destructive text-destructive-foreground",
+                                state === "selected" &&
+                                  "border-primary bg-primary text-primary-foreground",
+                                state === "idle" &&
+                                  "border-border bg-card text-foreground group-hover:border-primary/50 group-hover:bg-primary group-hover:text-primary-foreground",
+                                state === "muted" && "border-border bg-muted text-muted-foreground",
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
+                            >
+                              {state === "correct" || state === "selected" ? (
+                                <Check className="h-4 w-4 stroke-[3]" />
+                              ) : state === "wrong" ? (
+                                <X className="h-4 w-4 stroke-[3]" />
+                              ) : (
+                                String.fromCharCode(65 + i)
+                              )}
+                            </span>
+
+                            {/* Choice Text & Per-Option Rationale */}
+                            <div className="min-w-0 flex-1 space-y-2 pt-0.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-sm sm:text-base lg:text-[17px] leading-relaxed">
+                                  {qType === "multiple" && (
+                                    <span className="font-semibold text-muted-foreground mr-1.5">
+                                      {String.fromCharCode(65 + i)}.
+                                    </span>
+                                  )}
+                                  {c}
+                                </span>
+
+                                {revealed && state === "missed" && (
+                                  <span className="rounded-full bg-success/15 px-2.5 py-0.5 text-[11px] font-semibold text-success">
+                                    Correct (Missed)
+                                  </span>
+                                )}
+                              </div>
+
+                              {revealed && optionRationale && (
+                                <div className="border-t border-border/50 pt-2 text-xs sm:text-sm leading-relaxed text-muted-foreground max-w-[65ch]">
+                                  <span className="font-semibold text-foreground/90">
+                                    Option {String.fromCharCode(65 + i)} Rationale:{" "}
+                                  </span>
+                                  <span>{optionRationale}</span>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Status Icon */}
+                            {(state === "correct" || state === "missed") && (
+                              <CheckCircle2 className="h-5 w-5 shrink-0 text-success mt-1.5" />
                             )}
-                          </span>
+                            {state === "wrong" && (
+                              <XCircle className="h-5 w-5 shrink-0 text-destructive mt-1.5" />
+                            )}
+                          </button>
+                        );
+                      })}
 
-                          {/* Choice Text Content */}
-                          <span className="min-w-0 flex-1 text-sm sm:text-base lg:text-[17px] leading-relaxed pt-0.5">
-                            {c}
-                          </span>
+                      {qType === "multiple" && !revealed && (
+                        <div className="pt-2">
+                          <button
+                            type="button"
+                            onClick={submitMultiple}
+                            disabled={currentMultipleDraft.length === 0}
+                            className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-xs transition-colors hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            <Check className="h-4 w-4" />
+                            <span>Submit Answer</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    /* ORDERED RESPONSE */
+                    <div className="space-y-3 lg:space-y-4">
+                      {currentOrderDraft.map((optIdx, pos) => {
+                        const expectedOptIdx = Array.isArray(q.answer) ? q.answer[pos] : -1;
+                        const isPosCorrect = revealed && optIdx === expectedOptIdx;
+                        const correctPos = Array.isArray(q.answer)
+                          ? q.answer.indexOf(optIdx) + 1
+                          : -1;
+                        const optionRationale = q.choiceRationales?.[optIdx];
 
-                          {/* Status Icon */}
-                          {state === "correct" && (
-                            <CheckCircle2 className="h-5 w-5 shrink-0 text-success self-center" />
-                          )}
-                          {state === "wrong" && (
-                            <XCircle className="h-5 w-5 shrink-0 text-destructive self-center" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
+                        return (
+                          <div
+                            key={optIdx}
+                            draggable={!revealed}
+                            onDragStart={() => !revealed && setDraggedPos(pos)}
+                            onDragOver={(e) => {
+                              if (!revealed) e.preventDefault();
+                            }}
+                            onDrop={() => {
+                              if (!revealed && draggedPos !== null) {
+                                moveOrderStep(draggedPos, pos);
+                                setDraggedPos(null);
+                              }
+                            }}
+                            onDragEnd={() => setDraggedPos(null)}
+                            className={[
+                              "flex w-full items-start gap-3 sm:gap-4 rounded-2xl border p-4 lg:p-5 transition-colors",
+                              !revealed &&
+                                (draggedPos === pos
+                                  ? "border-primary bg-primary/10"
+                                  : "border-border bg-background/60"),
+                              revealed &&
+                                (isPosCorrect
+                                  ? "border-success/60 bg-success/10 ring-2 ring-success/20"
+                                  : "border-destructive/60 bg-destructive/10 ring-2 ring-destructive/20"),
+                            ]
+                              .filter(Boolean)
+                              .join(" ")}
+                          >
+                            {!revealed && (
+                              <span
+                                className="hidden sm:grid h-9 w-5 shrink-0 place-items-center text-muted-foreground/70 cursor-grab"
+                                aria-hidden="true"
+                              >
+                                <GripVertical className="h-4 w-4" />
+                              </span>
+                            )}
+
+                            {/* Step Position Badge */}
+                            <span
+                              className={[
+                                "grid h-8 w-8 lg:h-9 lg:w-9 shrink-0 place-items-center rounded-xl border text-xs lg:text-sm font-bold tabular-nums",
+                                !revealed && "border-primary/40 bg-primary/10 text-primary",
+                                revealed &&
+                                  (isPosCorrect
+                                    ? "border-success bg-success text-success-foreground"
+                                    : "border-destructive bg-destructive text-destructive-foreground"),
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
+                            >
+                              {pos + 1}
+                            </span>
+
+                            {/* Step Text & Rationale */}
+                            <div className="min-w-0 flex-1 space-y-2 pt-0.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-sm sm:text-base lg:text-[17px] leading-relaxed text-foreground">
+                                  <span className="text-xs font-semibold text-muted-foreground mr-2">
+                                    (Option {optIdx + 1})
+                                  </span>
+                                  {q.choices[optIdx]}
+                                </span>
+
+                                {revealed && (
+                                  <span
+                                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                      isPosCorrect
+                                        ? "bg-success/15 text-success"
+                                        : "bg-destructive/15 text-destructive"
+                                    }`}
+                                  >
+                                    {isPosCorrect
+                                      ? "Correct Position"
+                                      : `Should be Step ${correctPos}`}
+                                  </span>
+                                )}
+                              </div>
+
+                              {revealed && optionRationale && (
+                                <div className="border-t border-border/50 pt-2 text-xs sm:text-sm leading-relaxed text-muted-foreground max-w-[65ch]">
+                                  {optionRationale}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Move Up / Down Controls */}
+                            {!revealed ? (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => moveOrderStep(pos, pos - 1)}
+                                  disabled={pos === 0}
+                                  aria-label={`Move step ${pos + 1} up`}
+                                  className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-card text-foreground transition-colors hover:bg-accent disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                                >
+                                  <ArrowUp className="h-4 w-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => moveOrderStep(pos, pos + 1)}
+                                  disabled={pos === currentOrderDraft.length - 1}
+                                  aria-label={`Move step ${pos + 1} down`}
+                                  className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-card text-foreground transition-colors hover:bg-accent disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                                >
+                                  <ArrowDown className="h-4 w-4" />
+                                </button>
+                              </div>
+                            ) : isPosCorrect ? (
+                              <CheckCircle2 className="h-5 w-5 shrink-0 text-success mt-1.5" />
+                            ) : (
+                              <XCircle className="h-5 w-5 shrink-0 text-destructive mt-1.5" />
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {!revealed && (
+                        <div className="pt-2">
+                          <button
+                            type="button"
+                            onClick={submitOrder}
+                            className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-xs transition-colors hover:opacity-90 cursor-pointer"
+                          >
+                            <Check className="h-4 w-4" />
+                            <span>Submit Order</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                {/* Rationale & Next Box */}
+                {/* General Rationale, Educational Objective & Next Box */}
                 {revealed && (
                   <div
                     className={[
                       "mt-6 lg:mt-8 rounded-2xl border p-5 lg:p-6 transition-colors",
-                      selected === q.answer
+                      currentIsCorrect
                         ? "border-success/40 bg-success/5"
                         : "border-primary/30 bg-primary/5",
                     ].join(" ")}
@@ -437,36 +792,47 @@ function QuizPage() {
                       <div className="flex items-center gap-2">
                         <Sparkles
                           className={`h-4 w-4 ${
-                            selected === q.answer ? "text-success" : "text-primary"
+                            currentIsCorrect ? "text-success" : "text-primary"
                           }`}
                         />
                         <span
                           className={`text-xs lg:text-sm font-bold uppercase tracking-wider ${
-                            selected === q.answer ? "text-success" : "text-primary"
+                            currentIsCorrect ? "text-success" : "text-primary"
                           }`}
                         >
-                          {selected === q.answer ? "Correct Answer!" : "Answer Rationale"}
+                          {currentIsCorrect ? "Correct Answer!" : "Answer Rationale"}
                         </span>
                       </div>
 
                       <span className="text-xs lg:text-sm text-muted-foreground">
-                        Correct Key:{" "}
-                        <strong className="text-foreground">
-                          {String.fromCharCode(65 + q.answer)}
-                        </strong>
+                        {qType === "order" ? "Correct Order: " : "Correct Key: "}
+                        <strong className="text-foreground">{formatCorrectKey(q)}</strong>
                       </span>
                     </div>
 
                     <p className="text-sm lg:text-base font-medium text-foreground max-w-[68ch]">
-                      {selected === q.answer
+                      {currentIsCorrect
                         ? "Great job! You answered this correctly."
-                        : `The correct answer is Option ${String.fromCharCode(65 + q.answer)}: ${q.choices[q.answer]}`}
+                        : qType === "order"
+                          ? `The correct order is: ${formatCorrectKey(q)}`
+                          : qType === "multiple"
+                            ? `The correct selections are: ${formatCorrectKey(q)}`
+                            : `The correct answer is Option ${formatCorrectKey(q)}: ${
+                                typeof q.answer === "number" ? q.choices[q.answer] : ""
+                              }`}
                     </p>
 
                     {q.rationale && (
                       <div className="mt-4 rounded-xl bg-background/80 border border-border/60 p-4 lg:p-5 text-xs sm:text-sm lg:text-[15px] leading-relaxed text-foreground/90">
-                        <p className="font-semibold text-primary mb-1">Detailed Explanation:</p>
-                        <p className="max-w-[68ch]">{q.rationale}</p>
+                        <p className="font-semibold text-primary mb-1.5">General Rationale:</p>
+                        <p className="max-w-[68ch] whitespace-pre-line">{q.rationale}</p>
+                      </div>
+                    )}
+
+                    {q.educationalObjective && (
+                      <div className="mt-3 rounded-xl bg-background/80 border border-border/60 p-4 lg:p-5 text-xs sm:text-sm lg:text-[15px] leading-relaxed text-foreground/90">
+                        <p className="font-semibold text-primary mb-1.5">Educational Objective:</p>
+                        <p className="max-w-[68ch] whitespace-pre-line">{q.educationalObjective}</p>
                       </div>
                     )}
 
@@ -617,17 +983,17 @@ function QuestionNavigatorGrid({
 }: {
   sessionQuestions: Question[];
   index: number;
-  userAnswers: Record<number, number>;
+  userAnswers: Record<number, AnswerValue>;
   flaggedQuestions: Record<number, boolean>;
   onSelect: (i: number) => void;
   gridClassName: string;
 }) {
   return (
     <div className={`grid ${gridClassName}`}>
-      {sessionQuestions.map((_, i) => {
+      {sessionQuestions.map((item, i) => {
         const isCurrent = index === i;
         const isAnswered = userAnswers[i] !== undefined;
-        const isCorrect = userAnswers[i] === sessionQuestions[i].answer;
+        const isCorrect = isAnswerCorrect(item, userAnswers[i]);
         const isFlagged = !!flaggedQuestions[i];
 
         let btnClass =
@@ -845,7 +1211,7 @@ function ResultCard({
   total: number;
   elapsedSeconds: number;
   sessionQuestions: Question[];
-  userAnswers: Record<number, number>;
+  userAnswers: Record<number, AnswerValue>;
   flaggedQuestions: Record<number, boolean>;
   onRestart: () => void;
   onChangeSettings: () => void;
@@ -870,7 +1236,7 @@ function ResultCard({
       isFlagged: !!flaggedQuestions[idx],
     }))
     .filter((item) => {
-      const isCorrect = item.userAns === item.q.answer;
+      const isCorrect = isAnswerCorrect(item.q, item.userAns);
       if (filter === "correct") return isCorrect;
       if (filter === "incorrect") return !isCorrect;
       if (filter === "flagged") return item.isFlagged;
@@ -1043,7 +1409,8 @@ function ResultCard({
         ) : (
           <div className="space-y-4">
             {filteredQuestions.map(({ q, idx, userAns, isFlagged }) => {
-              const isCorrect = userAns === q.answer;
+              const type = getQuestionType(q);
+              const isCorrect = isAnswerCorrect(q, userAns);
               const isExpanded = !!expandedRationale[idx];
 
               return (
@@ -1090,7 +1457,7 @@ function ResultCard({
                   </div>
 
                   {/* Full Question Text */}
-                  <p className="text-sm sm:text-base lg:text-[17px] font-medium leading-relaxed text-foreground max-w-[65ch]">
+                  <p className="text-sm sm:text-base lg:text-[17px] font-medium leading-relaxed text-foreground max-w-[65ch] whitespace-pre-line">
                     {q.question}
                   </p>
 
@@ -1108,13 +1475,9 @@ function ResultCard({
                       <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
                         Your Choice
                       </span>
-                      {userAns !== undefined ? (
-                        <span className="font-medium">
-                          {String.fromCharCode(65 + userAns)}. {q.choices[userAns]}
-                        </span>
-                      ) : (
-                        <span className="italic">Skipped</span>
-                      )}
+                      <span className={userAns === undefined ? "italic" : "font-medium"}>
+                        {formatAnswerSummary(q, userAns)}
+                      </span>
                     </div>
 
                     <div className="rounded-xl border border-border bg-card p-3">
@@ -1122,42 +1485,105 @@ function ResultCard({
                         Correct Answer
                       </span>
                       <span className="font-medium text-foreground">
-                        {String.fromCharCode(65 + q.answer)}. {q.choices[q.answer]}
+                        {formatAnswerSummary(q, q.answer)}
                       </span>
                     </div>
                   </div>
 
-                  {/* Expanded Choices & Rationale */}
+                  {/* Expanded Choices & Rationales */}
                   {isExpanded && (
                     <div className="rounded-xl border border-primary/25 bg-card p-4 lg:p-5 space-y-4">
-                      <div className="grid grid-cols-1 gap-2">
-                        {q.choices.map((c, cIdx) => (
-                          <div
-                            key={cIdx}
-                            className={`rounded-lg border p-3 text-xs lg:text-sm flex items-center gap-2.5 ${
-                              cIdx === q.answer
-                                ? "border-success/60 bg-success/10 font-semibold text-success"
-                                : cIdx === userAns
-                                  ? "border-destructive/60 bg-destructive/10 text-destructive"
-                                  : "border-border/60 bg-muted/30 text-muted-foreground"
-                            }`}
-                          >
-                            <span className="font-bold">{String.fromCharCode(65 + cIdx)}.</span>
-                            <span className="flex-1">{c}</span>
-                            {cIdx === q.answer && (
-                              <CheckCircle2 className="h-4 w-4 text-success ml-auto shrink-0" />
-                            )}
-                            {cIdx === userAns && cIdx !== q.answer && (
-                              <XCircle className="h-4 w-4 text-destructive ml-auto shrink-0" />
-                            )}
-                          </div>
-                        ))}
-                      </div>
+                      {type === "order" && Array.isArray(q.answer) ? (
+                        <div className="space-y-2">
+                          <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                            Correct Sequence
+                          </p>
+                          {q.answer.map((optIdx, stepPos) => (
+                            <div
+                              key={optIdx}
+                              className="rounded-lg border border-success/50 bg-success/10 p-3 text-xs lg:text-sm space-y-1"
+                            >
+                              <div className="flex items-center gap-2 font-semibold text-success">
+                                <span>
+                                  Step {stepPos + 1} (Option {optIdx + 1}):
+                                </span>
+                                <span className="text-foreground font-medium">
+                                  {q.choices[optIdx]}
+                                </span>
+                              </div>
+                              {q.choiceRationales?.[optIdx] && (
+                                <p className="text-xs text-muted-foreground">
+                                  {q.choiceRationales[optIdx]}
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-2">
+                          {q.choices.map((c, cIdx) => {
+                            const isCorrectOpt =
+                              type === "single"
+                                ? q.answer === cIdx
+                                : Array.isArray(q.answer) && q.answer.includes(cIdx);
+                            const isUserOpt =
+                              type === "single"
+                                ? userAns === cIdx
+                                : Array.isArray(userAns) && userAns.includes(cIdx);
+
+                            return (
+                              <div
+                                key={cIdx}
+                                className={`rounded-lg border p-3 text-xs lg:text-sm space-y-1.5 ${
+                                  isCorrectOpt
+                                    ? "border-success/60 bg-success/10 text-success"
+                                    : isUserOpt
+                                      ? "border-destructive/60 bg-destructive/10 text-destructive"
+                                      : "border-border/60 bg-muted/30 text-muted-foreground"
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5">
+                                  <span className="font-bold">
+                                    {String.fromCharCode(65 + cIdx)}.
+                                  </span>
+                                  <span className={`flex-1 ${isCorrectOpt ? "font-semibold" : ""}`}>
+                                    {c}
+                                  </span>
+                                  {isCorrectOpt && (
+                                    <CheckCircle2 className="h-4 w-4 text-success ml-auto shrink-0" />
+                                  )}
+                                  {isUserOpt && !isCorrectOpt && (
+                                    <XCircle className="h-4 w-4 text-destructive ml-auto shrink-0" />
+                                  )}
+                                </div>
+                                {q.choiceRationales?.[cIdx] && (
+                                  <p className="text-xs leading-relaxed text-muted-foreground pl-6">
+                                    {q.choiceRationales[cIdx]}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
 
                       {q.rationale && (
                         <div className="rounded-lg bg-muted/40 p-4 text-xs sm:text-sm lg:text-[15px] leading-relaxed text-foreground/90">
-                          <span className="font-bold text-primary block mb-1">Rationale:</span>
-                          <p className="max-w-[68ch]">{q.rationale}</p>
+                          <span className="font-bold text-primary block mb-1">
+                            General Rationale:
+                          </span>
+                          <p className="max-w-[68ch] whitespace-pre-line">{q.rationale}</p>
+                        </div>
+                      )}
+
+                      {q.educationalObjective && (
+                        <div className="rounded-lg bg-muted/40 p-4 text-xs sm:text-sm lg:text-[15px] leading-relaxed text-foreground/90">
+                          <span className="font-bold text-primary block mb-1">
+                            Educational Objective:
+                          </span>
+                          <p className="max-w-[68ch] whitespace-pre-line">
+                            {q.educationalObjective}
+                          </p>
                         </div>
                       )}
                     </div>

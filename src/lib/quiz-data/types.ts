@@ -10,12 +10,17 @@ export type ExamTrackInfo = {
   description: string;
 };
 
+export type QuestionType = "single" | "multiple" | "order";
+
 export type Question = {
   id: string;
+  type?: QuestionType;
   question: string;
   choices: string[];
-  answer: number;
+  answer: number | number[];
+  choiceRationales?: (string | undefined)[];
   rationale?: string;
+  educationalObjective?: string;
 };
 
 export type TestBank = {
