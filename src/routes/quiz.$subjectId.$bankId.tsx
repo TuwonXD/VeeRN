@@ -143,6 +143,7 @@ function QuizPage() {
 
   const [index, setIndex] = useState(0);
   const [userAnswers, setUserAnswers] = useState<Record<number, AnswerValue>>({});
+  const [draftSingles, setDraftSingles] = useState<Record<number, number>>({});
   const [draftMultiples, setDraftMultiples] = useState<Record<number, number[]>>({});
   const [draftOrders, setDraftOrders] = useState<Record<number, number[]>>({});
   const [draggedPos, setDraggedPos] = useState<number | null>(null);
@@ -172,6 +173,7 @@ function QuizPage() {
   const isFlagged = !!flaggedQuestions[index];
   const currentIsCorrect = q ? isAnswerCorrect(q, committedAnswer) : false;
 
+  const currentSingleDraft = draftSingles[index];
   const currentMultipleDraft = draftMultiples[index] ?? [];
   const currentOrderDraft = useMemo(() => {
     if (!q) return [];
@@ -200,6 +202,7 @@ function QuizPage() {
     setSessionQuestions(shuffled);
     setIndex(0);
     setUserAnswers({});
+    setDraftSingles({});
     setDraftMultiples({});
     setDraftOrders({});
     setDraggedPos(null);
@@ -212,12 +215,19 @@ function QuizPage() {
     setStarted(true);
   }
 
-  function submitSingle(i: number) {
+  function selectSingleOption(i: number) {
+    if (revealed) return;
+    setDraftSingles((prev) => ({ ...prev, [index]: i }));
+  }
+
+  function submitSingle() {
     if (revealed || !q) return;
-    setUserAnswers((prev) => ({ ...prev, [index]: i }));
+    const picked = draftSingles[index];
+    if (picked === undefined) return;
+    setUserAnswers((prev) => ({ ...prev, [index]: picked }));
     setRevealedQuestions((prev) => ({ ...prev, [index]: true }));
 
-    if (isAnswerCorrect(q, i) && correctAnswerVideo) {
+    if (isAnswerCorrect(q, picked) && correctAnswerVideo) {
       setShowCorrectVideo(true);
     }
   }
@@ -508,7 +518,9 @@ function QuizPage() {
                             : Array.isArray(q.answer) && q.answer.includes(i);
                         const isSelected =
                           qType === "single"
-                            ? committedAnswer === i
+                            ? revealed
+                              ? committedAnswer === i
+                              : currentSingleDraft === i
                             : revealed
                               ? Array.isArray(committedAnswer) && committedAnswer.includes(i)
                               : currentMultipleDraft.includes(i);
@@ -532,7 +544,7 @@ function QuizPage() {
                             key={i}
                             type="button"
                             onClick={() =>
-                              qType === "single" ? submitSingle(i) : toggleMultipleOption(i)
+                              qType === "single" ? selectSingleOption(i) : toggleMultipleOption(i)
                             }
                             disabled={revealed}
                             className={[
@@ -571,7 +583,8 @@ function QuizPage() {
                                 .filter(Boolean)
                                 .join(" ")}
                             >
-                              {state === "correct" || state === "selected" ? (
+                              {state === "correct" ||
+                              (state === "selected" && qType === "multiple") ? (
                                 <Check className="h-4 w-4 stroke-[3]" />
                               ) : state === "wrong" ? (
                                 <X className="h-4 w-4 stroke-[3]" />
@@ -620,16 +633,20 @@ function QuizPage() {
                         );
                       })}
 
-                      {qType === "multiple" && !revealed && (
+                      {!revealed && (
                         <div className="pt-2">
                           <button
                             type="button"
-                            onClick={submitMultiple}
-                            disabled={currentMultipleDraft.length === 0}
+                            onClick={qType === "single" ? submitSingle : submitMultiple}
+                            disabled={
+                              qType === "single"
+                                ? currentSingleDraft === undefined
+                                : currentMultipleDraft.length === 0
+                            }
                             className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-xs transition-colors hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                           >
                             <Check className="h-4 w-4" />
-                            <span>Submit Answer</span>
+                            <span>Confirm Answer</span>
                           </button>
                         </div>
                       )}
@@ -770,7 +787,7 @@ function QuizPage() {
                             className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-xs transition-colors hover:opacity-90 cursor-pointer"
                           >
                             <Check className="h-4 w-4" />
-                            <span>Submit Order</span>
+                            <span>Confirm Order</span>
                           </button>
                         </div>
                       )}
